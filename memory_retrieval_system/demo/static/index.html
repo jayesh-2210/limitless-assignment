@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Memory & Retrieval System -- Demo</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --border: #e2e5ea; --text: #1c2128;
+    --muted: #6b7280; --accent: #3457d5; --accent-soft: #eef1fb;
+    --pos: #1a7f37; --neg: #cf222e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+  }
+  header {
+    padding: 16px 24px; background: var(--panel); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  }
+  header h1 { font-size: 18px; margin: 0; }
+  header .sub { color: var(--muted); font-size: 13px; }
+  select {
+    padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border); background: white; font-size: 14px;
+  }
+  main { display: flex; gap: 16px; padding: 16px; max-width: 1300px; margin: 0 auto; align-items: flex-start; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; flex: 1; min-width: 0; }
+  .panel h2 { font-size: 15px; margin: 0 0 12px; }
+  .panel .hint { color: var(--muted); font-size: 12px; margin-bottom: 10px; }
+
+  #feed { display: flex; flex-direction: column; gap: 8px; max-height: 520px; overflow-y: auto; margin-bottom: 12px; }
+  .msg { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+  .msg .meta { color: var(--muted); font-size: 11px; margin-bottom: 4px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .tag { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 10px; border: 1px solid var(--border); }
+  .tag.pos { color: var(--pos); border-color: var(--pos); }
+  .tag.neg { color: var(--neg); border-color: var(--neg); }
+  .tag.entity { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+
+  form.row { display: flex; gap: 8px; }
+  input[type=text] {
+    flex: 1; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border); font-size: 14px;
+  }
+  button {
+    padding: 9px 16px; border-radius: 8px; border: none; background: var(--accent); color: white;
+    font-size: 14px; cursor: pointer;
+  }
+  button:hover { background: #2944b0; }
+  button:disabled { background: #aab2c5; cursor: default; }
+
+  #qa { display: flex; flex-direction: column; gap: 12px; }
+  .answer-block { border: 1px solid var(--border); border-radius: 8px; padding: 12px; background: #fbfbfd; }
+  .answer-block .question { font-weight: 600; margin-bottom: 6px; }
+  .answer-block pre { white-space: pre-wrap; font-family: inherit; font-size: 13px; margin: 0; line-height: 1.5; }
+  .meta-line { color: var(--muted); font-size: 11px; margin-top: 8px; }
+  .examples { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .examples button { background: var(--accent-soft); color: var(--accent); font-size: 12px; padding: 5px 10px; }
+  .examples button:hover { background: #e1e6f8; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Memory &amp; Retrieval System</h1>
+  <span class="sub">runnable demo &middot; SQLite + offline composer (no API keys)</span>
+  <span style="flex:1"></span>
+  <label class="sub">Company:&nbsp;
+    <select id="company"></select>
+  </label>
+</header>
+
+<main>
+  <section class="panel" style="flex: 1.1">
+    <h2>Team feed</h2>
+    <div class="hint" id="team-hint">Send updates as different team members -- watch how each is parsed.</div>
+    <div id="feed"></div>
+    <form class="row" id="send-form">
+      <select id="author" style="max-width: 200px"></select>
+      <input type="text" id="message-text" placeholder='e.g. "Order #4521 shipped to Sharma"' />
+      <button type="submit">Send</button>
+    </form>
+  </section>
+
+  <section class="panel" style="flex: 1.4">
+    <h2>Ask the owner's question</h2>
+    <div class="hint">Get a specific, sourced answer drawn from this company's messages.</div>
+    <form class="row" id="ask-form">
+      <input type="text" id="question-text" placeholder='e.g. "what&#39;s pending this week?"' />
+      <button type="submit" id="ask-btn">Ask</button>
+    </form>
+    <div class="examples" id="examples"></div>
+    <div id="qa" style="margin-top: 14px;"></div>
+  </section>
+</main>
+
+<script>
+const companySelect = document.getElementById('company');
+const authorSelect = document.getElementById('author');
+const feed = document.getElementById('feed');
+const qa = document.getElementById('qa');
+const examples = document.getElementById('examples');
+const teamHint = document.getElementById('team-hint');
+
+let companies = [];
+
+const EXAMPLE_QUESTIONS = {
+  northwind: ["what's pending this week?", "any issues with Rajan?", "how was line 2 this week?", "any issues with Acme Steel?"],
+  veridian:  ["what's pending this week?", "any issues with Sharma?", "how is order 4521 doing?", "what happened with Hassan Traders?"],
+};
+
+async function loadCompanies() {
+  const res = await fetch('/api/companies');
+  companies = await res.json();
+  companySelect.innerHTML = companies.map(c => `<option value="${c.tenant_id}">${c.display_name} (${c.kind})</option>`).join('');
+  onCompanyChange();
+}
+
+function onCompanyChange() {
+  const c = companies.find(x => x.tenant_id === companySelect.value) || companies[0];
+  if (!c) return;
+  authorSelect.innerHTML = c.team.map(name => `<option value="${name}">${name}</option>`).join('');
+  teamHint.textContent = `Team: ${c.team.join(', ')}`;
+  examples.innerHTML = (EXAMPLE_QUESTIONS[c.tenant_id] || []).map(q => `<button type="button" data-q="${q}">${q}</button>`).join('');
+  qa.innerHTML = '';
+  loadFeed();
+}
+
+function tagFor(msg) {
+  const bits = [];
+  if (msg.entity && msg.entity.type !== 'unknown' && msg.entity.type !== 'note') {
+    bits.push(`<span class="tag entity">${msg.entity.type}: ${msg.entity.key}</span>`);
+  }
+  if (msg.status_dim) bits.push(`<span class="tag">${msg.status_dim}</span>`);
+  if (msg.polarity > 0) bits.push('<span class="tag pos">+ positive</span>');
+  if (msg.polarity < 0) bits.push('<span class="tag neg">&minus; negative</span>');
+  return bits.join(' ');
+}
+
+function fmtTime(iso) {
+  const d = new Date(iso);
+  return d.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+async function loadFeed() {
+  const tenant = companySelect.value;
+  const res = await fetch(`/api/messages?tenant_id=${encodeURIComponent(tenant)}&limit=50`);
+  const msgs = await res.json();
+  feed.innerHTML = msgs.map(m => `
+    <div class="msg">
+      <div class="meta"><strong>${m.author}</strong> &middot; ${fmtTime(m.occurred_at)} ${tagFor(m)}</div>
+      <div>${m.text}</div>
+    </div>
+  `).join('') || '<div class="hint">No messages yet -- send one below.</div>';
+}
+
+document.getElementById('send-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const text = document.getElementById('message-text').value.trim();
+  if (!text) return;
+  await fetch('/api/messages', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tenant_id: companySelect.value, author: authorSelect.value, text }),
+  });
+  document.getElementById('message-text').value = '';
+  loadFeed();
+});
+
+async function askQuestion(question) {
+  if (!question.trim()) return;
+  const askBtn = document.getElementById('ask-btn');
+  askBtn.disabled = true;
+  const block = document.createElement('div');
+  block.className = 'answer-block';
+  block.innerHTML = `<div class="question">${question}</div><pre>Thinking…</pre>`;
+  qa.prepend(block);
+
+  try {
+    const res = await fetch('/api/ask', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tenant_id: companySelect.value, question }),
+    });
+    const data = await res.json();
+    const f = data.filters;
+    const metaParts = [];
+    if (f.entities && f.entities.length) metaParts.push('entity: ' + f.entities.map(e => `${e.type}:${e.key}`).join(', '));
+    if (f.applied_status_dim) metaParts.push(`dimension filter applied: ${f.applied_status_dim}`);
+    else if (f.inferred_status_dim) metaParts.push(`dimension "${f.inferred_status_dim}" detected but NOT applied (entity match takes precedence)`);
+    metaParts.push(`window: ${f.time_window.kind}`);
+    metaParts.push(`${data.latency_ms} ms`);
+
+    block.innerHTML = `
+      <div class="question">${question}</div>
+      <pre>${data.answer.replace(/</g, '&lt;')}</pre>
+      <div class="meta-line">${metaParts.join(' &middot; ')}</div>
+    `;
+  } catch (err) {
+    block.innerHTML = `<div class="question">${question}</div><pre>Something went wrong: ${err}</pre>`;
+  } finally {
+    askBtn.disabled = false;
+  }
+}
+
+document.getElementById('ask-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const input = document.getElementById('question-text');
+  askQuestion(input.value);
+  input.value = '';
+});
+
+examples.addEventListener('click', (e) => {
+  if (e.target.dataset.q) askQuestion(e.target.dataset.q);
+});
+
+companySelect.addEventListener('change', onCompanyChange);
+
+loadCompanies();
+</script>
+</body>
+</html>
